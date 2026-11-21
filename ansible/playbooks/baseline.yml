@@ -1,0 +1,31 @@
+- name: Baseline the monitored target host
+  hosts: target
+  become: true
+
+  tasks:
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          - python3
+          - curl
+        state: present
+        update_cache: true
+      tags: packages
+
+    - name: Install nginx
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+      tags: nginx
+
+    - name: Enable and start nginx
+      ansible.builtin.service:
+        name: nginx
+        enabled: true
+        state: started
+      tags: nginx
+
+    - name: Install and configure NRPE
+      ansible.builtin.include_role:
+        name: "{{ playbook_dir }}/../roles/nagios_nrpe"
+      tags: nrpe

@@ -1,0 +1,180 @@
+- name: Deploy the AIOps agent and Nagios config on the monitoring host
+  hosts: monitoring
+  become: true
+
+  tasks:
+    - name: Install prerequisites
+      ansible.builtin.apt:
+        name:
+          - python3
+          - curl
+        state: present
+        update_cache: true
+
+    - name: Create agent install directory (owned by the service user)
+      ansible.builtin.file:
+        path: "{{ agent_install_dir }}"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0755"
+
+    - name: Create agent data directory (owned by the service user)
+      ansible.builtin.file:
+        path: "{{ agent_install_dir }}/data"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0755"
+
+    - name: Copy agent source
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../agent/"
+        dest: "{{ agent_install_dir }}/agent/"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: preserve
+
+    - name: Copy Ansible project (playbooks, inventory, roles, group_vars)
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../ansible/"
+        dest: "{{ agent_install_dir }}/ansible/"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: preserve
+
+    - name: Copy pyproject.toml
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../pyproject.toml"
+        dest: "{{ agent_install_dir }}/pyproject.toml"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0644"
+
+    - name: Copy uv.lock if present
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../uv.lock"
+        dest: "{{ agent_install_dir }}/uv.lock"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0644"
+      when: (lookup('ansible.builtin.fileglob', playbook_dir ~ '/../../uv.lock') | length) > 0
+
+    - name: Install uv for the ansible user
+      ansible.builtin.command:
+        cmd: sh -c "curl -LsSf https://astral.sh/uv/install.sh | sh"
+        creates: /home/{{ ansible_user }}/.local/bin/uv
+      become_user: "{{ ansible_user }}"
+
+    - name: Install ansible-core for the ansible user
+      ansible.builtin.command:
+        cmd: /home/{{ ansible_user }}/.local/bin/uv tool install ansible-core
+        creates: /home/{{ ansible_user }}/.local/bin/ansible-playbook
+      become_user: "{{ ansible_user }}"
+
+    - name: Sync agent dependencies
+      ansible.builtin.command:
+        cmd: /home/{{ ansible_user }}/.local/bin/uv sync
+        chdir: "{{ agent_install_dir }}"
+      become_user: "{{ ansible_user }}"
+
+    - name: Copy GGUF model to the agent host
+      ansible.builtin.copy:
+        src: "{{ model_local_path }}"
+        dest: "{{ agent_install_dir }}/model.gguf"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0644"
+      when: model_local_path | length > 0
+
+    - name: Write agent environment file
+      ansible.builtin.copy:
+        dest: "{{ agent_env_file }}"
+        mode: "0600"
+        content: |
+          {% if model_local_path | length > 0 %}MODEL_PATH={{ agent_install_dir }}/model.gguf
+          {% endif %}DB_PATH={{ agent_install_dir }}/data/audit.db
+          ANSIBLE_INVENTORY={{ agent_install_dir }}/ansible/inventory.ini
+          ANSIBLE_HOST_KEY_CHECKING=False
+          AIOPS_MONITORING_IP={{ hostvars['aiops-monitoring'].ansible_host }}
+          AIOPS_TARGET_IP={{ hostvars['aiops-target'].ansible_host }}
+          LOG_LEVEL=INFO
+
+    - name: Create systemd unit for the agent
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/aiops-agent.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Agentic AIOps FastAPI agent
+          After=network.target
+
+          [Service]
+          Type=simple
+          User={{ ansible_user }}
+          WorkingDirectory={{ agent_install_dir }}
+          Environment=PATH=/home/{{ ansible_user }}/.local/bin:/usr/local/bin:/usr/bin:/bin
+          EnvironmentFile={{ agent_env_file }}
+          ExecStart=/home/{{ ansible_user }}/.local/bin/uv run uvicorn agent.main:app --host 0.0.0.0 --port {{ agent_port }}
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+      register: agent_unit
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: agent_unit.changed
+
+    - name: Enable and start the agent
+      ansible.builtin.service:
+        name: aiops-agent
+        enabled: true
+        state: started
+
+    - name: Generate SSH keypair for remediation runs
+      ansible.builtin.command:
+        cmd: ssh-keygen -t ed25519 -N "" -f /home/{{ ansible_user }}/.ssh/id_ed25519
+        creates: /home/{{ ansible_user }}/.ssh/id_ed25519
+      become_user: "{{ ansible_user }}"
+
+    - name: Read the public key
+      ansible.builtin.slurp:
+        src: /home/{{ ansible_user }}/.ssh/id_ed25519.pub
+      register: monitoring_pubkey
+
+    - name: Copy Nagios configuration
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../nagios/"
+        dest: /usr/local/nagios/etc/
+        mode: "0644"
+      tags: nagios
+
+    - name: Ensure webhook script is executable
+      ansible.builtin.file:
+        path: /usr/local/nagios/etc/scripts/notify_webhook.sh
+        mode: "0755"
+      tags: nagios
+
+- name: Trust the monitoring host on the target
+  hosts: target
+  become: true
+
+  tasks:
+    - name: Ensure .ssh directory exists for the service user
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/.ssh"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0700"
+
+    - name: Authorize the monitoring host's public key
+      ansible.builtin.lineinfile:
+        path: "/home/{{ ansible_user }}/.ssh/authorized_keys"
+        line: "{{ hostvars['aiops-monitoring'].monitoring_pubkey.content | b64decode | trim }}"
+        create: true
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
