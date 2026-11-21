@@ -1,0 +1,27 @@
+- name: Install NRPE server and monitoring plugins
+  ansible.builtin.apt:
+    name:
+      - nagios-nrpe-server
+      - monitoring-plugins
+    state: present
+    update_cache: true
+
+- name: Restrict NRPE allowed hosts
+  ansible.builtin.lineinfile:
+    path: /etc/nagios/nrpe.cfg
+    regexp: '^allowed_hosts='
+    line: "allowed_hosts={{ nrpe_allowed_hosts }}"
+  notify: Restart nrpe
+
+- name: Configure check_load command
+  ansible.builtin.lineinfile:
+    path: /etc/nagios/nrpe.cfg
+    regexp: '^command\[check_load\]='
+    line: "command[check_load]=/usr/lib/nagios/plugins/check_load -w 1.5,1.5,1.5 -c 3.0,3.0,3.0"
+  notify: Restart nrpe
+
+- name: Enable NRPE service
+  ansible.builtin.service:
+    name: nagios-nrpe-server
+    enabled: true
+    state: started

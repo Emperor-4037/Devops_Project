@@ -1,0 +1,10 @@
+- name: Relieve memory/load pressure on the affected host
+  hosts: "{{ target_host }}"
+  become: true
+
+  tasks:
+    - name: Clear stale files in /tmp
+      ansible.builtin.command: find /tmp -xdev -type f -delete
+
+    - name: Restart the worker service
+      ansible.builtin.command: "systemctl restart {{ worker_service }}"

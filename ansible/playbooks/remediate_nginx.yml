@@ -1,0 +1,18 @@
+- name: Restart nginx on the affected host
+  hosts: "{{ target_host }}"
+  become: true
+
+  tasks:
+    - name: Restart nginx
+      ansible.builtin.command: systemctl restart nginx
+
+    - name: Verify nginx is active
+      ansible.builtin.command: systemctl is-active nginx
+      register: nginx_status
+      changed_when: false
+      failed_when: false
+
+    - name: Fail if nginx did not come back
+      ansible.builtin.fail:
+        msg: "nginx is not active after restart (status: {{ nginx_status.stdout }})"
+      when: nginx_status.stdout != "active"

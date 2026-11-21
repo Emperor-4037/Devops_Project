@@ -1,0 +1,12 @@
+ansible_user: ubuntu
+ansible_python_interpreter: /usr/bin/python3
+
+agent_install_dir: /opt/aiops-agent
+agent_port: 8000
+agent_env_file: /etc/aiops-agent.env
+worker_service: nginx
+
+model_local_path: "{{ lookup('env', 'AIOPS_MODEL_LOCAL_PATH') | default('', true) }}"
+
+agent_webhook_url: "http://aiops-monitoring:{{ agent_port }}/alert"
+nrpe_allowed_hosts: "127.0.0.1,aiops-monitoring"
