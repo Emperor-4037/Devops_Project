@@ -118,12 +118,12 @@ data "aws_ami" "ubuntu" {
 }
 
 locals {
-  aws_ami_id = var.aws_ami != "" ? var.aws_ami : data.aws_ami.ubuntu[0].id
+  aws_ami_id = local.is_aws ? (var.aws_ami != "" ? var.aws_ami : data.aws_ami.ubuntu[0].id) : ""
 }
 
 resource "aws_security_group" "aiops" {
   count       = local.is_aws ? 1 : 0
-  name        = "aiops-sg"
+  name        = "aiops-sg-${var.aws_region}"
   description = "Agentic AIOps instances"
 
   dynamic "ingress" {
@@ -153,7 +153,8 @@ resource "aws_instance" "monitoring" {
   associate_public_ip_address = true
 
   tags = {
-    Name = "aiops-monitoring"
+    Name    = "aiops-monitoring"
+    Project = "aiops"
   }
 }
 
@@ -166,6 +167,7 @@ resource "aws_instance" "target" {
   associate_public_ip_address = true
 
   tags = {
-    Name = "aiops-target"
+    Name    = "aiops-target"
+    Project = "aiops"
   }
 }

@@ -62,10 +62,18 @@ variable "aws_key_name" {
   description = "Existing EC2 key pair name."
   type        = string
   default     = ""
+  validation {
+    condition     = var.provider_type != "aws" || length(var.aws_key_name) > 0
+    error_message = "aws_key_name is required when provider_type is \"aws\"."
+  }
 }
 
 variable "allowed_cidr" {
   description = "CIDR allowed to reach the instances (SSH/HTTP/NRPE/agent)."
   type        = string
-  default     = "0.0.0.0/0"
+  default     = ""
+  validation {
+    condition     = var.provider_type != "aws" || can(cidrhost(var.allowed_cidr, 0))
+    error_message = "allowed_cidr must be a valid CIDR when provider_type is \"aws\"."
+  }
 }
