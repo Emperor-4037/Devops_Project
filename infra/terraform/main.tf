@@ -101,6 +101,26 @@ resource "libvirt_domain" "vm" {
 
 # ---------------- AWS ----------------
 
+data "aws_ami" "ubuntu" {
+  count       = local.is_aws ? 1 : 0
+  most_recent = true
+  owners      = ["099720109477"] # Canonical
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+
+locals {
+  aws_ami_id = var.aws_ami != "" ? var.aws_ami : data.aws_ami.ubuntu[0].id
+}
+
 resource "aws_security_group" "aiops" {
   count       = local.is_aws ? 1 : 0
   name        = "aiops-sg"
@@ -126,7 +146,7 @@ resource "aws_security_group" "aiops" {
 
 resource "aws_instance" "monitoring" {
   count                       = local.is_aws ? 1 : 0
-  ami                         = var.aws_ami
+  ami                         = local.aws_ami_id
   instance_type               = var.aws_instance_type
   key_name                    = var.aws_key_name
   vpc_security_group_ids      = [aws_security_group.aiops[0].id]
@@ -139,7 +159,7 @@ resource "aws_instance" "monitoring" {
 
 resource "aws_instance" "target" {
   count                       = local.is_aws ? 1 : 0
-  ami                         = var.aws_ami
+  ami                         = local.aws_ami_id
   instance_type               = var.aws_instance_type
   key_name                    = var.aws_key_name
   vpc_security_group_ids      = [aws_security_group.aiops[0].id]
