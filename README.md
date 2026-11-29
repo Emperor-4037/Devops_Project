@@ -30,7 +30,7 @@ flowchart LR
 ## Prerequisites
 
 - Python >= 3.11 and [uv](https://docs.astral.sh/uv/) (`uv sync` installs all dependencies).
-- Terraform (only needed to provision VMs; `provider_type = "aws"` uses EC2 instead of local libvirt).
+- Terraform (only needed to provision hosts; `infra/terraform` provisions AWS EC2 in ap-south-1, `infra/terraform-libvirt` is the local libvirt alternative).
 - Ansible (`ansible-core`) — on Windows run it inside WSL; Ansible does not run natively on Windows.
 - A GGUF model for real triage (e.g. a Llama-3.x-Instruct GGUF). Without `MODEL_PATH` the agent still works end-to-end but always decides `no_action`.
 - Nagios Core on the monitoring host (the `nagios/` configs assume a source install under `/usr/local/nagios`).
@@ -44,7 +44,7 @@ flowchart LR
 # 1. Install Python dependencies
 uv sync
 
-# 2. Provision two VMs (local libvirt) — or set provider_type = "aws"
+# 2. Provision two EC2 instances on AWS (ap-south-1) — or use infra/terraform-libvirt for local libvirt VMs
 cd infra/terraform
 terraform init
 terraform apply
