@@ -1,0 +1,3 @@
+nagios_core_version: "4.5.14"
+nagios_plugins_version: "2.4.12"
+nagios_prefix: /usr/local/nagios

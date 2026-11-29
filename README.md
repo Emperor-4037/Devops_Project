@@ -33,7 +33,7 @@ flowchart LR
 - Terraform (only needed to provision hosts; `infra/terraform` provisions AWS EC2 in ap-south-1, `infra/terraform-libvirt` is the local libvirt alternative).
 - Ansible (`ansible-core`) — on Windows run it inside WSL; Ansible does not run natively on Windows.
 - A GGUF model for real triage (e.g. a Llama-3.x-Instruct GGUF). Without `MODEL_PATH` the agent still works end-to-end but always decides `no_action`.
-- Nagios Core on the monitoring host (the `nagios/` configs assume a source install under `/usr/local/nagios`).
+- Nagios Core is installed from source on the monitoring host by the `nagios_core` role in `deploy_agent.yml` (under `/usr/local/nagios`, with nagios-plugins and `check_nrpe`).
 - **CUDA note (RTX 4060):** the default `llama-cpp-python` wheel is CPU-only. To offload to the GPU rebuild with CUDA:
   `CMAKE_ARGS="-DGGML_CUDA=on" uv pip install --reinstall llama-cpp-python`
   or install a prebuilt cu12x wheel from `https://abetlen.github.io/llama-cpp-python/whl/cu124`.
@@ -50,26 +50,29 @@ terraform init
 terraform apply
 export AIOPS_MONITORING_IP=$(terraform output -raw monitoring_ip)
 export AIOPS_TARGET_IP=$(terraform output -raw target_ip)
+export AIOPS_MONITORING_PRIVATE_IP=$(terraform output -raw monitoring_private_ip)
+export AIOPS_TARGET_PRIVATE_IP=$(terraform output -raw target_private_ip)
 cd ../..
 
-# 3. Baseline the target host (nginx + NRPE) — run inside WSL on Windows
+# On Windows run the playbooks inside WSL (repo at /mnt/d/DEVOPS3_PRO) with:
+#   export ANSIBLE_PRIVATE_KEY_FILE=~/.ssh/devops_project_key.pem
+#   export ANSIBLE_HOST_KEY_CHECKING=False
+#   export AIOPS_MODEL_LOCAL_PATH="/mnt/d/AI Writing Assistant/models/model.gguf"  # optional
+# The security group allows only your public IP on 22/80/5666/8000, so the
+# hosts talk to each other over their private VPC IPs (self-referencing SG rule).
+
+# 3. Map aiops-monitoring / aiops-target to the private VPC IPs on both hosts
+ansible-playbook -i ansible/inventory.ini ansible/playbooks/hosts_entries.yml
+
+# 4. Baseline the target host (nginx + NRPE)
 ansible-playbook -i ansible/inventory.ini ansible/playbooks/baseline.yml
 
-# 4. Deploy the agent + Nagios configs to the monitoring host
-export AIOPS_MODEL_LOCAL_PATH=/path/to/model.gguf   # optional
+# 5. Deploy Nagios Core + the agent to the monitoring host
 ansible-playbook -i ansible/inventory.ini ansible/playbooks/deploy_agent.yml
-#    This playbook also installs ansible-core on the monitoring host and
-#    automates SSH trust (monitoring -> target) so the agent can run the
-#    remediation playbooks against aiops-target.
-
-# 5. Start Nagios on the monitoring host (source install example)
-sudo /usr/local/nagios/bin/nagios /usr/local/nagios/etc/nagios.cfg
-
-# 6. Start the agent (if not using the systemd unit from deploy_agent.yml)
-cd /opt/aiops-agent && uv run uvicorn agent.main:app --host 0.0.0.0 --port 8000
+#    Installs Nagios Core 4.5.x + nagios-plugins + check_nrpe under
+#    /usr/local/nagios, deploys the agent (uv env + model.gguf), generates the
+#    monitoring -> target SSH trust, and starts nagios + aiops-agent under systemd.
 ```
-
-Host names `aiops-monitoring` / `aiops-target` must resolve (add them to `/etc/hosts` or DNS) — Nagios `address` fields and the Ansible inventory use names, not IPs.
 
 ## Simulating incidents
 
