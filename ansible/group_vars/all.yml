@@ -8,5 +8,11 @@ worker_service: nginx
 
 model_local_path: "{{ lookup('env', 'AIOPS_MODEL_LOCAL_PATH') | default('', true) }}"
 
+# Private VPC IPs (terraform output *_private_ip); host-to-host traffic
+# (Nagios checks, NRPE, agent remediation SSH) goes over the VPC since the
+# security group only allows our public IP from outside.
+monitoring_private_ip: "{{ lookup('env', 'AIOPS_MONITORING_PRIVATE_IP') | default('', true) }}"
+target_private_ip: "{{ lookup('env', 'AIOPS_TARGET_PRIVATE_IP') | default('', true) }}"
+
 agent_webhook_url: "http://aiops-monitoring:{{ agent_port }}/alert"
 nrpe_allowed_hosts: "127.0.0.1,aiops-monitoring"

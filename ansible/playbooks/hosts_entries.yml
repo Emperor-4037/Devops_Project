@@ -1,0 +1,23 @@
+- name: Map aiops hostnames to private VPC IPs on all hosts
+  hosts: all
+  become: true
+
+  tasks:
+    - name: Ensure the private IPs are provided
+      ansible.builtin.assert:
+        that:
+          - monitoring_private_ip | length > 0
+          - target_private_ip | length > 0
+        fail_msg: "Set AIOPS_MONITORING_PRIVATE_IP and AIOPS_TARGET_PRIVATE_IP in the environment."
+
+    - name: Resolve aiops-monitoring to its private IP
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '\saiops-monitoring$'
+        line: "{{ monitoring_private_ip }} aiops-monitoring"
+
+    - name: Resolve aiops-target to its private IP
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '\saiops-target$'
+        line: "{{ target_private_ip }} aiops-target"

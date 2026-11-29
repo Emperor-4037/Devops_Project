@@ -3,11 +3,21 @@
   become: true
 
   tasks:
+    - name: Ensure the private IPs are provided
+      ansible.builtin.assert:
+        that:
+          - monitoring_private_ip | length > 0
+          - target_private_ip | length > 0
+        fail_msg: "Set AIOPS_MONITORING_PRIVATE_IP and AIOPS_TARGET_PRIVATE_IP in the environment."
+
     - name: Install prerequisites
       ansible.builtin.apt:
         name:
           - python3
           - curl
+          - build-essential
+          - cmake
+          - python3-dev
         state: present
         update_cache: true
 
@@ -96,8 +106,10 @@
           {% endif %}DB_PATH={{ agent_install_dir }}/data/audit.db
           ANSIBLE_INVENTORY={{ agent_install_dir }}/ansible/inventory.ini
           ANSIBLE_HOST_KEY_CHECKING=False
-          AIOPS_MONITORING_IP={{ hostvars['aiops-monitoring'].ansible_host }}
-          AIOPS_TARGET_IP={{ hostvars['aiops-target'].ansible_host }}
+          AIOPS_MONITORING_IP={{ monitoring_private_ip }}
+          AIOPS_TARGET_IP={{ target_private_ip }}
+          N_GPU_LAYERS=0
+          N_CTX=2048
           LOG_LEVEL=INFO
 
     - name: Create systemd unit for the agent
@@ -144,6 +156,11 @@
         src: /home/{{ ansible_user }}/.ssh/id_ed25519.pub
       register: monitoring_pubkey
 
+    - name: Install Nagios Core, plugins and check_nrpe
+      ansible.builtin.include_role:
+        name: "{{ playbook_dir }}/../roles/nagios_core"
+      tags: nagios
+
     - name: Copy Nagios configuration
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../../nagios/"
@@ -155,6 +172,20 @@
       ansible.builtin.file:
         path: /usr/local/nagios/etc/scripts/notify_webhook.sh
         mode: "0755"
+      tags: nagios
+
+    - name: Verify the Nagios configuration
+      ansible.builtin.command:
+        cmd: /usr/local/nagios/bin/nagios -v /usr/local/nagios/etc/nagios.cfg
+      register: nagios_verify
+      changed_when: false
+      tags: nagios
+
+    - name: Start Nagios
+      ansible.builtin.service:
+        name: nagios
+        enabled: true
+        state: started
       tags: nagios
 
 - name: Trust the monitoring host on the target

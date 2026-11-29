@@ -1,0 +1,147 @@
+- name: Install Nagios build prerequisites
+  ansible.builtin.apt:
+    name:
+      - build-essential
+      - wget
+      - unzip
+      - libssl-dev
+      - nagios-nrpe-plugin
+    state: present
+    update_cache: true
+
+- name: Create nagios and nagcmd groups
+  ansible.builtin.group:
+    name: "{{ item }}"
+    state: present
+    system: true
+  loop:
+    - nagios
+    - nagcmd
+
+- name: Create the nagios user
+  ansible.builtin.user:
+    name: nagios
+    group: nagios
+    groups:
+      - nagcmd
+    append: true
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Download Nagios Core source
+  ansible.builtin.get_url:
+    url: "https://github.com/NagiosEnterprises/nagioscore/releases/download/nagios-{{ nagios_core_version }}/nagios-{{ nagios_core_version }}.tar.gz"
+    dest: "/tmp/nagios-{{ nagios_core_version }}.tar.gz"
+    mode: "0644"
+  register: nagios_tarball
+
+- name: Extract Nagios Core source
+  ansible.builtin.unarchive:
+    src: "{{ nagios_tarball.dest }}"
+    dest: /tmp
+    remote_src: true
+    creates: "/tmp/nagios-{{ nagios_core_version }}/configure"
+
+- name: Configure Nagios Core
+  ansible.builtin.command:
+    cmd: ./configure --with-nagios-group=nagios --with-command-group=nagcmd --prefix={{ nagios_prefix }}
+    chdir: "/tmp/nagios-{{ nagios_core_version }}"
+    creates: "/tmp/nagios-{{ nagios_core_version }}/Makefile"
+
+- name: Build and install Nagios Core
+  ansible.builtin.command:
+    cmd: make all install install-commandmode
+    chdir: "/tmp/nagios-{{ nagios_core_version }}"
+    creates: "{{ nagios_prefix }}/bin/nagios"
+
+- name: Download nagios-plugins source
+  ansible.builtin.get_url:
+    url: "https://github.com/nagios-plugins/nagios-plugins/releases/download/release-{{ nagios_plugins_version }}/nagios-plugins-{{ nagios_plugins_version }}.tar.gz"
+    dest: "/tmp/nagios-plugins-{{ nagios_plugins_version }}.tar.gz"
+    mode: "0644"
+  register: plugins_tarball
+
+- name: Extract nagios-plugins source
+  ansible.builtin.unarchive:
+    src: "{{ plugins_tarball.dest }}"
+    dest: /tmp
+    remote_src: true
+    creates: "/tmp/nagios-plugins-{{ nagios_plugins_version }}/configure"
+
+- name: Configure nagios-plugins
+  ansible.builtin.command:
+    cmd: ./configure --with-nagios-user=nagios --with-nagios-group=nagios --prefix={{ nagios_prefix }} --libexecdir={{ nagios_prefix }}/libexec
+    chdir: "/tmp/nagios-plugins-{{ nagios_plugins_version }}"
+    creates: "/tmp/nagios-plugins-{{ nagios_plugins_version }}/Makefile"
+
+- name: Build and install nagios-plugins
+  ansible.builtin.command:
+    cmd: make all install
+    chdir: "/tmp/nagios-plugins-{{ nagios_plugins_version }}"
+    creates: "{{ nagios_prefix }}/libexec/check_http"
+
+- name: Install check_nrpe into the Nagios libexec dir
+  ansible.builtin.copy:
+    src: /usr/lib/nagios/plugins/check_nrpe
+    dest: "{{ nagios_prefix }}/libexec/check_nrpe"
+    remote_src: true
+    mode: "0755"
+
+- name: Create Nagios runtime directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ nagios_prefix }}/var/spool/checkresults"
+    - "{{ nagios_prefix }}/var/archives"
+
+- name: Own the Nagios tree by the nagios user
+  ansible.builtin.file:
+    path: "{{ nagios_prefix }}"
+    state: directory
+    owner: nagios
+    group: nagios
+    recurse: true
+
+- name: Restore the external-command directory group
+  ansible.builtin.file:
+    path: "{{ nagios_prefix }}/var/rw"
+    state: directory
+    owner: nagios
+    group: nagcmd
+    mode: "2775"
+
+- name: Install the Nagios systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/nagios.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Nagios Core
+      After=network.target
+
+      [Service]
+      Type=forking
+      User=nagios
+      Group=nagios
+      PIDFile={{ nagios_prefix }}/var/nagios.lock
+      ExecStartPre={{ nagios_prefix }}/bin/nagios -v {{ nagios_prefix }}/etc/nagios.cfg
+      ExecStart={{ nagios_prefix }}/bin/nagios -d {{ nagios_prefix }}/etc/nagios.cfg
+      ExecReload=/bin/kill -HUP $MAINPID
+      Restart=on-failure
+
+      [Install]
+      WantedBy=multi-user.target
+  register: nagios_unit
+
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: nagios_unit.changed
+
+- name: Enable the Nagios service (started once configs are deployed)
+  ansible.builtin.service:
+    name: nagios
+    enabled: true

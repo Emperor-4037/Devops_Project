@@ -44,6 +44,17 @@ resource "aws_security_group" "aiops" {
     }
   }
 
+  # Let the two instances reach each other over their private IPs.
+  dynamic "ingress" {
+    for_each = [22, 80, 5666, 8000]
+    content {
+      from_port = ingress.value
+      to_port   = ingress.value
+      protocol  = "tcp"
+      self      = true
+    }
+  }
+
   egress {
     from_port   = 0
     to_port     = 0
@@ -59,9 +70,20 @@ resource "aws_instance" "monitoring" {
   vpc_security_group_ids      = [aws_security_group.aiops.id]
   associate_public_ip_address = true
 
+  # Room for the 4.4 GB GGUF model, the uv venv and the Nagios build.
+  root_block_device {
+    volume_size = 20
+    volume_type = "gp3"
+  }
+
   tags = {
     Name    = "aiops-monitoring"
     Project = "aiops"
+  }
+
+  # The most_recent AMI lookup drifts; never let it replace a running host.
+  lifecycle {
+    ignore_changes = [ami]
   }
 }
 
@@ -75,5 +97,10 @@ resource "aws_instance" "target" {
   tags = {
     Name    = "aiops-target"
     Project = "aiops"
+  }
+
+  # The most_recent AMI lookup drifts; never let it replace a running host.
+  lifecycle {
+    ignore_changes = [ami]
   }
 }
