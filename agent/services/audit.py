@@ -52,6 +52,59 @@ def record_action(db_path: str, alert_id: int, decision: RemediationDecision) ->
         conn.close()
 
 
+def list_recent(db_path: str, limit: int = 50) -> list[dict]:
+    conn = _connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT a.id AS alert_id, a.host, a.service, a.state, a.output, a.received_at, "
+            "act.action, act.reasoning, act.confidence, act.decided_at, "
+            "r.playbook, r.returncode, r.stdout, r.stderr, r.completed_at "
+            "FROM alerts_received a "
+            "LEFT JOIN agent_actions act ON act.alert_id = a.id "
+            "LEFT JOIN remediation_results r ON r.action_id = act.id "
+            "ORDER BY a.id DESC, act.id DESC, r.id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        items = [dict(row) for row in rows]
+    finally:
+        conn.close()
+    for item in items:
+        for key in ("stdout", "stderr"):
+            if item[key]:
+                item[key] = item[key][-2000:]
+    return items
+
+
+def summary(db_path: str) -> dict:
+    conn = _connect(db_path)
+    try:
+        total = conn.execute("SELECT COUNT(*) FROM alerts_received").fetchone()[0]
+        by_action = {
+            action: count
+            for action, count in conn.execute(
+                "SELECT action, COUNT(*) FROM agent_actions "
+                "WHERE action IS NOT NULL GROUP BY action"
+            )
+        }
+        success, failed, skipped = conn.execute(
+            "SELECT "
+            "COALESCE(SUM(returncode = 0), 0), "
+            "COALESCE(SUM(returncode IS NOT NULL AND returncode != 0), 0), "
+            "COALESCE(SUM(playbook IN ('skipped', 'rejected')), 0) "
+            "FROM remediation_results"
+        ).fetchone()
+    finally:
+        conn.close()
+    return {
+        "total_alerts": total,
+        "by_action": by_action,
+        "remediation_success": success,
+        "remediation_failed": failed,
+        "skipped": skipped,
+    }
+
+
 def record_result(
     db_path: str,
     action_id: int,

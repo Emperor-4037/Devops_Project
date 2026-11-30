@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agentic AIOps</title>
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --border:#2a313c; --text:#d7dde5; --muted:#8b95a3;
+          --ok:#3fb950; --warn:#d29922; --crit:#f85149; --unk:#a371f7; --accent:#58a6ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  header { display:flex; align-items:center; justify-content:space-between; padding:16px 24px;
+           border-bottom:1px solid var(--border); }
+  h1 { margin:0; font-size:20px; }
+  h2 { margin:0 0 12px; font-size:15px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+  main { max-width:1200px; margin:0 auto; padding:24px; display:grid; gap:20px; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:16px; }
+  .badge { display:inline-block; padding:2px 10px; border-radius:12px; font-size:12px; font-weight:600;
+           border:1px solid currentColor; }
+  .b-ok { color:var(--ok); } .b-warning { color:var(--warn); } .b-critical { color:var(--crit); }
+  .b-unknown { color:var(--unk); } .b-down { color:var(--crit); } .b-wait { color:var(--muted); }
+  .pipeline { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .step { padding:6px 12px; border:1px solid var(--border); border-radius:6px; background:#0e1116; }
+  .arrow { color:var(--muted); }
+  .actions { margin-top:12px; color:var(--muted); }
+  code { background:#0e1116; border:1px solid var(--border); border-radius:4px; padding:1px 6px; color:var(--accent); }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; }
+  .card { background:#0e1116; border:1px solid var(--border); border-radius:6px; padding:12px; }
+  .card .n { font-size:26px; font-weight:700; }
+  .card .l { color:var(--muted); font-size:12px; }
+  form { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; align-items:end; }
+  label { display:grid; gap:4px; color:var(--muted); font-size:12px; }
+  input, select, button { background:#0e1116; color:var(--text); border:1px solid var(--border);
+                          border-radius:6px; padding:8px; font:inherit; }
+  button { cursor:pointer; background:var(--accent); color:#0e1116; font-weight:600; border:none; }
+  button.secondary { background:transparent; color:var(--text); border:1px solid var(--border); }
+  .wide { grid-column:1/-1; }
+  .note { color:var(--warn); margin:0 0 12px; }
+  #result { margin-top:12px; white-space:pre-wrap; }
+  .err { color:var(--crit); }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--border); white-space:nowrap; }
+  th { color:var(--muted); font-weight:600; }
+  tr.row { cursor:pointer; } tr.row:hover { background:#1c222b; }
+  td.detail { white-space:normal; background:#0e1116; }
+  pre { margin:4px 0 12px; padding:8px; background:#090c10; border:1px solid var(--border);
+        border-radius:6px; overflow:auto; max-height:240px; white-space:pre-wrap; word-break:break-word; }
+  .h { color:var(--muted); font-size:12px; }
+  .toolbar { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+  .scroll { overflow-x:auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Agentic AIOps</h1>
+  <span id="health" class="badge b-wait">health: checking</span>
+</header>
+<main>
+  <section class="panel">
+    <h2>Pipeline</h2>
+    <div class="pipeline">
+      <span class="step">Nagios</span><span class="arrow">&rarr;</span>
+      <span class="step">Webhook</span><span class="arrow">&rarr;</span>
+      <span class="step">LLM Triage</span><span class="arrow">&rarr;</span>
+      <span class="step">Ansible</span><span class="arrow">&rarr;</span>
+      <span class="step">Audit</span>
+    </div>
+    <div class="actions">Allow-listed actions:
+      <code>remediate_nginx</code> <code>remediate_memory</code> <code>no_action</code></div>
+  </section>
+
+  <section class="panel">
+    <h2>Summary</h2>
+    <div class="cards" id="cards"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Send test alert</h2>
+    <p class="note">Warning: if the agent decides on anything other than no_action, the matching Ansible playbook really runs against the host.</p>
+    <form id="alertForm">
+      <label>Host <input id="f-host" value="aiops-target" required></label>
+      <label>Service
+        <select id="f-service"><option>HTTP</option><option>CPU Load</option></select></label>
+      <label>State
+        <select id="f-state"><option>OK</option><option>WARNING</option>
+          <option selected>CRITICAL</option><option>UNKNOWN</option></select></label>
+      <label>Timestamp <input id="f-ts" required></label>
+      <label class="wide">Output <input id="f-output" value="Connection refused" required></label>
+      <div class="wide"><button type="submit">Send alert</button></div>
+    </form>
+    <div id="result"></div>
+  </section>
+
+  <section class="panel">
+    <div class="toolbar">
+      <h2 style="margin:0">Audit trail</h2>
+      <span><span class="h" id="updated"></span> <button class="secondary" id="refresh" type="button">Refresh</button></span>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Time</th><th>Host</th><th>Service</th><th>State</th><th>Action</th>
+          <th>Confidence</th><th>Playbook</th><th>Returncode</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script>
+(function () {
+  var expanded = {};
+
+  function el(tag, text, cls) {
+    var e = document.createElement(tag);
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    if (cls) e.className = cls;
+    return e;
+  }
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function nowStamp() {
+    var d = new Date();
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " +
+           pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+  }
+  function fmt(v) { return v === null || v === undefined ? "-" : v; }
+  function stateBadge(state) {
+    var s = String(state || "").toLowerCase();
+    var known = ["ok", "warning", "critical", "unknown"].indexOf(s) >= 0 ? s : "unknown";
+    return el("span", state, "badge b-" + known);
+  }
+  function getJSON(url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error(url + " -> " + r.status);
+      return r.json();
+    });
+  }
+
+  function refreshHealth() {
+    var h = document.getElementById("health");
+    getJSON("/health").then(function (j) {
+      h.textContent = "health: " + j.status;
+      h.className = "badge " + (j.status === "ok" ? "b-ok" : "b-warning");
+    }).catch(function () {
+      h.textContent = "health: down";
+      h.className = "badge b-down";
+    });
+  }
+
+  function refreshSummary() {
+    return getJSON("/api/summary").then(function (s) {
+      var cards = document.getElementById("cards");
+      cards.textContent = "";
+      var items = [
+        ["Total alerts", s.total_alerts],
+        ["Remediation success", s.remediation_success],
+        ["Remediation failed", s.remediation_failed],
+        ["Skipped", s.skipped]
+      ];
+      Object.keys(s.by_action || {}).forEach(function (a) {
+        items.push(["Action: " + a, s.by_action[a]]);
+      });
+      items.forEach(function (it) {
+        var c = el("div", null, "card");
+        c.appendChild(el("div", it[1], "n"));
+        c.appendChild(el("div", it[0], "l"));
+        cards.appendChild(c);
+      });
+    });
+  }
+
+  function detailBlock(parent, label, text) {
+    parent.appendChild(el("div", label, "h"));
+    parent.appendChild(el("pre", text ? text : "(empty)"));
+  }
+
+  function refreshAudit() {
+    return getJSON("/api/audit?limit=50").then(function (j) {
+      var tbody = document.getElementById("rows");
+      tbody.textContent = "";
+      j.items.forEach(function (it) {
+        var tr = el("tr", null, "row");
+        var cells = [it.received_at, it.host, it.service];
+        cells.forEach(function (c) { tr.appendChild(el("td", fmt(c))); });
+        var tdState = el("td"); tdState.appendChild(stateBadge(it.state)); tr.appendChild(tdState);
+        [it.action, it.confidence, it.playbook, it.returncode].forEach(function (c) {
+          tr.appendChild(el("td", fmt(c)));
+        });
+        var dr = el("tr");
+        var td = el("td", null, "detail");
+        td.colSpan = 8;
+        detailBlock(td, "Reasoning", it.reasoning);
+        detailBlock(td, "Alert output", it.output);
+        detailBlock(td, "stdout", it.stdout);
+        detailBlock(td, "stderr", it.stderr);
+        dr.appendChild(td);
+        dr.hidden = !expanded[it.alert_id];
+        tr.addEventListener("click", function () {
+          dr.hidden = !dr.hidden;
+          expanded[it.alert_id] = !dr.hidden;
+        });
+        tbody.appendChild(tr);
+        tbody.appendChild(dr);
+      });
+      document.getElementById("updated").textContent = "updated " + new Date().toLocaleTimeString();
+    });
+  }
+
+  function refreshAll() {
+    refreshHealth();
+    refreshSummary().catch(function () {});
+    refreshAudit().catch(function () {});
+  }
+
+  document.getElementById("f-ts").value = nowStamp();
+  document.getElementById("refresh").addEventListener("click", refreshAll);
+
+  document.getElementById("alertForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var out = document.getElementById("result");
+    out.className = "";
+    out.textContent = "Sending...";
+    var body = {
+      host: document.getElementById("f-host").value,
+      service: document.getElementById("f-service").value,
+      state: document.getElementById("f-state").value,
+      output: document.getElementById("f-output").value,
+      timestamp: document.getElementById("f-ts").value
+    };
+    fetch("/alert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().then(function (j) { return { ok: r.ok, status: r.status, body: j }; });
+    }).then(function (res) {
+      if (res.ok) {
+        var b = res.body;
+        out.textContent = "alert_id: " + b.alert_id + "\naction: " + b.action +
+          "\nconfidence: " + b.confidence + "\nreturncode: " + fmt(b.returncode);
+      } else {
+        out.className = "err";
+        out.textContent = "Error " + res.status + ":\n" + JSON.stringify(res.body, null, 2);
+      }
+      document.getElementById("f-ts").value = nowStamp();
+      refreshAll();
+    }).catch(function (e) {
+      out.className = "err";
+      out.textContent = "Request failed: " + e.message;
+    });
+  });
+
+  refreshAll();
+  setInterval(refreshAll, 5000);
+})();
+</script>
+</body>
+</html>
