@@ -113,6 +113,15 @@ Or as a Python one-liner:
 python -c "import sqlite3; [print(r) for r in sqlite3.connect('data/audit.db').execute('SELECT a.host, act.action, r.returncode FROM alerts_received a JOIN agent_actions act ON act.alert_id=a.id JOIN remediation_results r ON r.action_id=act.id')]"
 ```
 
+## Dashboard
+
+Open `http://<agent-host>:8000/` for a read-mostly dashboard (health, summary, audit table, test-alert form). Note: a test alert whose decision is not `no_action` really runs the Ansible playbook.
+
+- `GET /` – dashboard page
+- `GET /api/audit?limit=50` – recent alerts with decision and remediation result (newest first)
+- `GET /api/summary` – counts by action and remediation outcome
+- `GET /health`, `POST /alert` – as above
+
 ## Tests
 
 ```bash

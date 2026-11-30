@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from agent.config import get_settings
-from agent.routers import health, webhook
+from agent.routers import dashboard, health, webhook
 from agent.services import audit
 
 
@@ -20,3 +20,4 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Agentic AIOps", lifespan=lifespan)
 app.include_router(health.router)
 app.include_router(webhook.router)
+app.include_router(dashboard.router)
